@@ -94,10 +94,11 @@ class CloudStorageManager:
                     metadata = json.loads(content)
                     
                     image_blob_name = blob.name.replace('metadata/', 'images/')
+                    if image_blob_name.endswith('.json'):
+                        image_blob_name = image_blob_name.replace('.json', '')
                     image_url = self.generate_signed_url(image_blob_name)
-                    if image_url.endswith('.json'):
-                        image_url = image_blob_name[:-5] 
-                    #logger.info(f"🖼️ [DEBUG] Intentando generar URL para: {image_blob_name}")
+                      
+                    logger.info(f"🖼️ [DEBUG] Intentando generar URL para: {image_url}")
                     prenda = {
                         **metadata,
                         "imagen_url": image_url,
@@ -119,30 +120,55 @@ class CloudStorageManager:
     def generate_signed_url(self, blob_name: str, expiration_minutes: int = None) -> str:
         """
         Genera una URL firmada temporal para acceder a un blob.
-        
-        Args:
-            blob_name: Nombre del objeto en el bucket
-            expiration_minutes: Minutos de validez de la URL
-            
-        Returns:
-            URL firmada string
+        Compatible tanto con serviceAccountKey.json (local) como con ADC (Cloud Run).
         """
         self._ensure_initialized()
         
+        if not self._initialized:
+            return f"https://storage.googleapis.com/{self.bucket_name}/{blob_name}"
+
         try:
             blob = self.bucket.blob(blob_name)
             expiration = timedelta(minutes=expiration_minutes or URL_EXPIRATION_MINUTES)
             
-            url = blob.generate_signed_url(
-                version="v4",
-                expiration=expiration,
-                method="GET",
-            )
+            # Verificamos si tenemos credenciales explícitas (local) o ADC (Cloud Run)
+            if hasattr(self.client, '_credentials') and hasattr(self.client._credentials, 'signer'):
+                # MODO LOCAL: Tenemos la clave privada directa
+                url = blob.generate_signed_url(
+                    version="v4",
+                    expiration=expiration,
+                    method="GET",
+                )
+            else:
+                # MODO CLOUD RUN: Necesitamos obtener el access token y el email de la service account
+                import google.auth.transport.requests
+                from google.auth.transport.requests import Request
+                
+                # Obtener credenciales del entorno
+                credentials, project = google.auth.default()
+                
+                # Refrescar el access token si es necesario
+                if not credentials.valid:
+                    request = Request()
+                    credentials.refresh(request)
+                
+                # Obtener el email de la service account
+                service_account_email = credentials.service_account_email
+                
+                # Generar URL firmada con los parámetros adicionales
+                url = blob.generate_signed_url(
+                    version="v4",
+                    expiration=expiration,
+                    method="GET",
+                    service_account_email=service_account_email,
+                    access_token=credentials.token,
+                )
             
             return url
             
         except Exception as e:
-            logger.error(f"Error al generar URL firmada para {blob_name}: {str(e)}")
+            logger.error(f"❌ Error al generar URL firmada para {blob_name}: {str(e)}")
+            # Fallback: URL pública (solo funciona si el bucket tiene permisos públicos)
             return f"https://storage.googleapis.com/{self.bucket_name}/{blob_name}"
     
     def get_image_bytes(self, user_id: str, prenda_id: str) -> Optional[bytes]:
