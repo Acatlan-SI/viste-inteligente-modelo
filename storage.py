@@ -95,8 +95,8 @@ class CloudStorageManager:
                     
                     image_blob_name = blob.name.replace('metadata/', 'images/')
                     image_url = self.generate_signed_url(image_blob_name)
-                    if image_blob_name.endswith('.json'):
-                        image_blob_name = image_blob_name[:-5] 
+                    if image_url.endswith('.json'):
+                        image_url = image_blob_name[:-5] 
                     #logger.info(f"🖼️ [DEBUG] Intentando generar URL para: {image_blob_name}")
                     prenda = {
                         **metadata,
