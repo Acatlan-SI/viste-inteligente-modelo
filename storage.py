@@ -18,11 +18,13 @@ from datetime import timedelta
 from typing import List, Dict, Optional
 
 from google.cloud import storage
+from google.oauth2 import service_account
 
 logger = logging.getLogger(__name__)
 
 BUCKET_NAME = os.getenv("GCS_BUCKET", "viste-inteligente-bucket")
 URL_EXPIRATION_MINUTES = int(os.getenv("URL_EXPIRATION_MINUTES", "60"))
+KEY_PATH = "serviceAccountKey.json"
 
 
 class CloudStorageManager:
@@ -33,6 +35,7 @@ class CloudStorageManager:
         self.client = None
         self.bucket = None
         self._initialized = False
+
     
     def initialize(self):
         """Inicializa el cliente de Cloud Storage."""
@@ -40,13 +43,22 @@ class CloudStorageManager:
             return
         
         try:
-            self.client = storage.Client()
+            # 1. Intentar cargar credenciales explícitamente desde el archivo JSON local (Desarrollo)
+            if os.path.exists(KEY_PATH):
+                logger.info(f"🔑 Encontrado '{KEY_PATH}'. Cargando credenciales explícitamente...")
+                credentials = service_account.Credentials.from_service_account_file(KEY_PATH)
+                self.client = storage.Client(credentials=credentials)
+            else:
+                # 2. Fallback a Application Default Credentials (Producción / Cloud Run)
+                logger.info("☁️ Usando Application Default Credentials (Entorno de nube)...")
+                self.client = storage.Client()
+                
             self.bucket = self.client.bucket(self.bucket_name)
             self._initialized = True
             logger.info(f"✅ Conectado a bucket: {self.bucket_name}")
             
         except Exception as e:
-            logger.warning(f"⚠️ No se pudo conectar a Cloud Storage (normal en local sin credenciales): {str(e)}")
+            logger.warning(f"⚠️ No se pudo conectar a Cloud Storage: {str(e)}")
             logger.warning("⚠️ /recommend no podrá consultar el clóset de GCS hasta que se configuren las credenciales de GCP.")
             self._initialized = False
     

@@ -17,6 +17,24 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+try:
+    import firebase_admin
+    from firebase_admin import credentials
+    
+    if not firebase_admin._apps:
+        # Usa el mismo archivo JSON que ya configuramos para Storage
+        cred_path = "serviceAccountKey.json"
+        if os.path.exists(cred_path):
+            cred = credentials.Certificate(cred_path)
+            firebase_admin.initialize_app(cred)
+            print("✅ Firebase Admin SDK inicializado correctamente con serviceAccountKey.json")
+        else:
+            print("⚠️ No se encontró serviceAccountKey.json. La autenticación usará modo mock.")
+except ImportError:
+    print("⚠️ firebase-admin no está instalado. Ejecuta: pip install firebase-admin")
+except Exception as e:
+    print(f"⚠️ Error al inicializar Firebase: {e}")
+
 from auth import verify_firebase_token, security
 from model.loader import ModelLoader
 from model.caracteristicas import extraer, extraer_features_array, get_onehot_tipo
@@ -208,7 +226,7 @@ async def recommend_outfits(
 
     user_info = await verify_firebase_token(request, credentials)
     
-    user_id = user_info["uid"]
+    user_id = user_info.get("uid") or payload.user_id or "local_test_user"
     
     if payload.top < 1 or payload.top > 20:
         raise HTTPException(status_code=400, detail="El parámetro 'top' debe estar entre 1 y 20")
@@ -224,6 +242,11 @@ async def recommend_outfits(
         if payload.incluir_closet:
             try:
                 prendas_closet = storage_manager.get_user_closet(user_id)
+                if prendas_closet is None:
+                    logger.warning(f"⚠️ get_user_closet devolvió None para el usuario {user_id}")
+                    prendas_closet = []
+                
+                logger.info(f"📦 Closet obtenido: {len(prendas_closet)} prendas encontradas para {user_id}")
                 prendas.extend(prendas_closet)
             except Exception as e:
                 logger.warning(f"No se pudo cargar el closet (¿modo local o sin permisos?): {str(e)}")
@@ -232,7 +255,7 @@ async def recommend_outfits(
             for p in payload.prendas_extra:
                 prenda_completa = {
                     "tipo": p.tipo,
-                    "color": p.color.dict() if hasattr(p.color, 'dict') else p.color,
+                    "color": p.color.dict() if hasattr(p.color, 'dict') else (p.color.model_dump() if hasattr(p.color, 'model_dump') else p.color),
                     "patron": p.patron,
                     "mezclilla": p.mezclilla,
                     "ocasiones": p.ocasiones,
