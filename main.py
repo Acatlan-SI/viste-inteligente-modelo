@@ -29,6 +29,7 @@ try:
             firebase_admin.initialize_app(cred)
             print("✅ Firebase Admin SDK inicializado correctamente con serviceAccountKey.json")
         else:
+            firebase_admin.initialize_app()
             print("⚠️ No se encontró serviceAccountKey.json. La autenticación usará modo mock.")
 except ImportError:
     print("⚠️ firebase-admin no está instalado. Ejecuta: pip install firebase-admin")

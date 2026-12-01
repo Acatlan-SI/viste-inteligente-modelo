@@ -49,76 +49,54 @@ def get_firebase_app():
 async def verify_firebase_token(request: Request, credentials: HTTPAuthorizationCredentials = None):
     """
     Middleware/Dependencia para verificar el ID Token de Firebase.
-    
-    En desarrollo local (ENVIRONMENT != "production"), permite acceso sin token.
-    En producción (Cloud Run con ENVIRONMENT=production), valida el token obligatoriamente.
     """
     if request.url.path == "/health":
         return None
     
+    # 1. GARANTIZAR QUE FIREBASE ESTÉ INICIALIZADO ANTES DE USARLO
+    get_firebase_app()
+    
     environment = os.getenv("ENVIRONMENT", "development")
     is_production = environment.lower() == "production"
     
-    if is_production:
-        if not credentials:
+    # Si no hay token, decidimos qué hacer según el entorno
+    if not credentials:
+        if is_production:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Token de autenticación requerido en producción",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        
-        token = credentials.credentials
-        
-        try:
-            decoded_token = auth.verify_id_token(token)
-            user_info = {
-                "uid": decoded_token.get("uid"),
-                "email": decoded_token.get("email"),
-                "email_verified": decoded_token.get("email_verified", False),
-            }
-            logger.info(f"✅ Usuario autenticado en producción: {user_info['uid']}")
-            return user_info
-            
-        except auth.ExpiredIdTokenError:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="El token ha expirado",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        except auth.RevokedIdTokenError:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="El token ha sido revocado",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        except auth.InvalidIdTokenError:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token inválido",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        except Exception as e:
-            logger.error(f"Error al verificar token Firebase: {str(e)}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Error de autenticación: {str(e)}",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-    
-    else:
-        if not credentials:
-            logger.warning("⚠️ Modo desarrollo: acceso sin autenticación (NO usar en producción)")
+        else:
+            logger.warning("⚠️ Modo desarrollo: acceso sin autenticación")
             return {"uid": "local_test_user", "email": "test@local.com"}
+    
+    token = credentials.credentials
+    
+    try:
+        # 2. AQUÍ YA NO FALLARÁ CON "app does not exist"
+        decoded_token = auth.verify_id_token(token)
+        user_info = {
+            "uid": decoded_token.get("uid"),
+            "email": decoded_token.get("email"),
+            "email_verified": decoded_token.get("email_verified", False),
+        }
+        logger.info(f"✅ Usuario autenticado: {user_info['uid']}")
+        return user_info
         
-        token = credentials.credentials
-        try:
-            decoded_token = auth.verify_id_token(token)
-            return {
-                "uid": decoded_token.get("uid"),
-                "email": decoded_token.get("email"),
-            }
-        except Exception as e:
-            logger.warning(f"Token inválido en modo desarrollo, usando mock: {str(e)}")
+    except auth.ExpiredIdTokenError:
+        raise HTTPException(status_code=401, detail="El token ha expirado")
+    except auth.RevokedIdTokenError:
+        raise HTTPException(status_code=401, detail="El token ha sido revocado")
+    except auth.InvalidIdTokenError:
+        raise HTTPException(status_code=401, detail="Token inválido")
+    except Exception as e:
+        # Si falla la verificación, en producción lanzamos error, en local hacemos fallback
+        logger.error(f"Error al verificar token Firebase: {str(e)}")
+        if is_production:
+            raise HTTPException(status_code=401, detail=f"Error de autenticación: {str(e)}")
+        else:
+            logger.warning("⚠️ Token inválido en desarrollo, usando mock como fallback")
             return {"uid": "local_test_user", "email": "test@local.com"}
 
 
